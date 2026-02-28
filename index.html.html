@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Villa VR Experience</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/aframe/1.4.2/aframe.min.js"></script>
+  <style>
+    body { margin: 0; overflow: hidden; background: #000; font-family: 'Georgia', serif; }
+    #ui-overlay {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      pointer-events: none;
+      display: flex; flex-direction: column; align-items: center;
+      padding: 18px 0 0 0;
+    }
+    #villa-title {
+      color: #fff;
+      font-size: 22px;
+      letter-spacing: 6px;
+      text-transform: uppercase;
+      text-shadow: 0 2px 24px rgba(0,180,255,0.5), 0 1px 4px #000;
+      font-weight: 400;
+      opacity: 0.92;
+    }
+    #instructions {
+      margin-top: 8px;
+      color: rgba(255,255,255,0.7);
+      font-size: 12px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      text-shadow: 0 1px 6px #000;
+    }
+    #room-label {
+      position: fixed; bottom: 36px; left: 50%; transform: translateX(-50%);
+      color: #fff;
+      background: rgba(0,0,0,0.45);
+      border: 1px solid rgba(255,255,255,0.18);
+      padding: 8px 28px;
+      border-radius: 24px;
+      font-size: 13px;
+      letter-spacing: 3px;
+      text-transform: uppercase;
+      pointer-events: none;
+      z-index: 100;
+      backdrop-filter: blur(6px);
+      transition: opacity 0.5s;
+    }
+  </style>
+</head>
+<body>
+
+<div id="ui-overlay">
+  <div id="villa-title">🏡 Villa Luxe — VR Experience</div>
+  <div id="instructions">WASD / Arrow Keys to Move · Mouse to Look · VR Headset Supported</div>
+</div>
+<div id="room-label">Welcome — Exterior Garden</div>
+
+<script>
+/* ─── Custom Components ─── */
+
+// Animated water ripple on pool surface
+AFRAME.registerComponent('pool-water', {
+  schema: { speed: { default: 0.5 } },
+  init() {
+    this.t = 0;
+    this.el.setAttribute('material', {
+      color: '#1eb8e0',
+      opacity: 0.82,
+      transparent: true,
+      metalness: 0.3,
+      roughness: 0.1,
+      side: 'double'
+    });
+  },
+  tick(time) {
+    this.t = time * 0.001;
+    const s = this.data.speed;
+    const ripple = 0.018 * Math.sin(this.t * s * 2.5);
+    this.el.setAttribute('position', {
+      x: this.el.getAttribute('position').x,
+      y: 0.02 + ripple,
+      z: this.el.getAttribute('position').z
+    });
+    const c = `hsl(${195 + Math.sin(this.t * 0.7) * 8}, 75%, ${48 + Math.sin(this.t * 1.3) * 6}%)`;
+    this.el.setAttribute('material', 'color', c);
+  }
+});
+
+// Gentle tree sway
+AFRAME.registerComponent('tree-sway', {
+  schema: { speed: { default: 1 }, amp: { default: 1.5 } },
+  init() { this.t = Math.random() * 100; },
+  tick(time) {
+    this.t = time * 0.001;
+    const angle = this.data.amp * Math.sin(this.t * this.data.speed);
+    this.el.setAttribute('rotation', `${angle} 0 ${angle * 0.5}`);
+  }
+});
+
+// Floating ambient particles (butterflies/fireflies)
+AFRAME.registerComponent('float-particle', {
+  schema: { radius: { default: 3 }, speed: { default: 0.8 }, yAmp: { default: 0.4 } },
+  init() {
+    this.offset = Math.random() * Math.PI * 2;
+    this.base = Object.assign({}, this.el.getAttribute('position'));
+  },
+  tick(time) {
+    const t = time * 0.001 * this.data.speed + this.offset;
+    this.el.setAttribute('position', {
+      x: this.base.x + Math.sin(t) * this.data.radius * 0.25,
+      y: this.base.y + Math.sin(t * 1.7) * this.data.yAmp,
+      z: this.base.z + Math.cos(t * 0.9) * this.data.radius * 0.2
+    });
+  }
+});
+
+// Room detection
+AFRAME.registerComponent('room-detector', {
+  init() {
+    this.rooms = [
+      { label: 'Exterior Garden & Pool', x: 0, z: 0, rx: 20, rz: 20 },
+      { label: 'Living Room', x: 0, z: -14, rx: 7, rz: 5 },
+      { label: 'Kitchen', x: -8, z: -14, rx: 5, rz: 5 },
+      { label: 'Master Bedroom', x: 8, z: -14, rx: 5, rz: 5 },
+      { label: 'Upper Level', x: 0, z: -14, rx: 10, rz: 5 },
+    ];
+    this.label = document.getElementById('room-label');
+  },
+  tick() {
+    const pos = this.el.getAttribute('position');
+    for (const r of this.rooms) {
+      if (Math.abs(pos.x - r.x) < r.rx && Math.abs(pos.z - r.z) < r.rz) {
+        if (this.label.textContent !== r.label) this.label.textContent = r.label;
+        return;
+      }
+    }
+    if (this.label.textContent !== 'Exploring...') this.label.textContent = 'Exploring...';
+  }
+});
+
+// Spinning fan blade
+AFRAME.registerComponent('spin', {
+  schema: { speed: { default: 200 } },
+  tick(time, delta) {
+    const r = this.el.getAttribute('rotation');
+    this.el.setAttribute('rotation', { x: r.x, y: r.y + delta * 0.36 * (360 / this.data.speed), z: r.z });
+  }
+});
+</script>
+
+<a-scene
+  fog="type: linear; color: #b8d4e8; near: 40; far: 100"
+  renderer="antialias: true; colorManagement: true; physicallyCorrectLights: true"
+  shadow="type: pcfsoft"
+  vr-mode-ui="enabled: true"
+>
+
+  <!-- ═══════════════ ASSETS ═══════════════ -->
+  <a-assets>
+    <a-mixin id="wall-mat" material="color: #f4f0e8; roughness: 0.85; metalness: 0.02"></a-mixin>
+    <a-mixin id="floor-mat" material="color: #c9b99a; roughness: 0.6; metalness: 0.05"></a-mixin>
+    <a-mixin id="glass-mat" material="color: #a8d8ea; opacity: 0.28; transparent: true; metalness: 0.6; roughness: 0.05; side: double"></a-mixin>
+    <a-mixin id="wood-mat" material="color: #7a5c3e; roughness: 0.8; metalness: 0.0"></a-mixin>
+    <a-mixin id="dark-mat" material="color: #1a1a2e; roughness: 0.7; metalness: 0.1"></a-mixin>
+    <a-mixin id="sofa-mat" material="color: #4a3728; roughness: 0.9"></a-mixin>
+    <a-mixin id="leaf-mat" material="color: #2d7a3a; roughness: 0.95; side: double"></a-mixin>
+    <a-mixin id="trunk-mat" material="color: #6b4f2e; roughness: 0.9"></a-mixin>
+  </a-assets>
+
+  <!-- ═══════════════ SKY & LIGHTING ═══════════════ -->
+  <a-sky color="#1a2a4a"></a-sky>
+
+  <!-- Sun/ambient -->
+  <a-light type="ambient" color="#6080a0" intensity="0.5"></a-light>
+  <a-light type="directional" color="#ffe8c0" intensity="1.4" position="15 25 10"
+    cast-shadow="true" shadow-camera-far="80" shadow-camera-left="-30" shadow-camera-right="30"
+    shadow-camera-top="30" shadow-camera-bottom="-30">
+  </a-light>
+
+  <!-- Warm evening fill -->
+  <a-light type="point" color="#ff9944" intensity="0.6" position="8 6 8" distance="30"></a-light>
+  <a-light type="point" color="#4499ff" intensity="0.3" position="-10 8 -5" distance="25"></a-light>
+
+  <!-- Pool underwater glow -->
+  <a-light type="point" color="#00e5ff" intensity="1.2" position="0 0.3 6" distance="12" decay="2"></a-light>
+
+  <!-- Interior lights -->
+  <a-light type="point" color="#ffe8b0" intensity="1.5" position="0 3.5 -14" distance="14" decay="1.5"></a-light>
+  <a-light type="point" color="#ffe8b0" intensity="1.2" position="-8 3.5 -14" distance="10" decay="1.5"></a-light>
+  <a-light type="point" color="#ffe0d0" intensity="1.0" position="8 3.5 -14" distance="10" decay="1.5"></a-light>
+  <!-- Second floor -->
+  <a-light type="point" color="#ffe8b0" intensity="0.9" position="0 8 -14" distance="12" decay="1.5"></a-light>
+
+  <!-- ═══════════════ GROUND ═══════════════ -->
+  <!-- Main lawn -->
+  <a-plane position="0 0 0" rotation="-90 0 0" width="60" height="60"
+    material="color: #3a7d44; roughness: 0.95" receive-shadow="true"></a-plane>
+
+  <!-- Pool deck marble -->
+  <a-plane position="0 0.02 5" rotation="-90 0 0" width="22" height="14"
+    material="color: #d8cfc4; roughness: 0.5; metalness: 0.05" receive-shadow="true"></a-plane>
+
+  <!-- Driveway -->
+  <a-plane position="18 0.01 3" rotation="-90 0 0" width="10" height="20"
+    material="color: #888; roughness: 0.9" receive-shadow="true"></a-plane>
+
+  <!-- Path stones -->
+  <a-entity>
+    <a-box position="6 0.03 0" width="1.2" height="0.06" depth="0.8" material="color: #bbb; roughness: 0.8"></a-box>
+    <a-box position="7.5 0.03 0" width="1.2" height="0.06" depth="0.8" material="color: #ccc; roughness: 0.8"></a-box>
+    <a-box position="9 0.03 0" width="1.2" height="0.06" depth="0.8" material="color: #bbb; roughness: 0.8"></a-box>
+    <a-box position="10.5 0.03 0" width="1.2" height="0.06" depth="0.8" material="color: #ccc; roughness: 0.8"></a-box>
+  </a-entity>
+
+  <!-- ═══════════════ POOL ═══════════════ -->
+  <!-- Pool basin walls -->
+  <a-entity position="0 0 6">
+    <!-- Pool floor -->
+    <a-box position="0 -0.8 0" width="11" height="0.2" depth="7"
+      material="color: #5ab4d4; roughness: 0.2; metalness: 0.3"></a-box>
+    <!-- Pool walls -->
+    <a-box position="0 -0.4 3.6" width="11" height="1.6" depth="0.3"
+      material="color: #4a9ab8; roughness: 0.3"></a-box>
+    <a-box position="0 -0.4 -3.6" width="11" height="1.6" depth="0.3"
+      material="color: #4a9ab8; roughness: 0.3"></a-box>
+    <a-box position="5.6 -0.4 0" width="0.3" height="1.6" depth="7.2"
+      material="color: #4a9ab8; roughness: 0.3"></a-box>
+    <a-box position="-5.6 -0.4 0" width="0.3" height="1.6" depth="7.2"
+      material="color: #4a9ab8; roughness: 0.3"></a-box>
+    <!-- Animated water surface -->
+    <a-plane pool-water="speed: 0.6" rotation="-90 0 0" width="10.6" height="6.6"></a-plane>
+    <!-- Pool tile edge -->
+    <a-box position="0 0.08 3.75" width="11.6" height="0.16" depth="0.5"
+      material="color: #e8e0d0; roughness: 0.4"></a-box>
+    <a-box position="0 0.08 -3.75" width="11.6" height="0.16" depth="0.5"
+      material="color: #e8e0d0; roughness: 0.4"></a-box>
+    <a-box position="5.85 0.08 0" width="0.5" height="0.16" depth="7"
+      material="color: #e8e0d0; roughness: 0.4"></a-box>
+    <a-box position="-5.85 0.08 0" width="0.5" height="0.16" depth="7"
+      material="color: #e8e0d0; roughness: 0.4"></a-box>
+    <!-- Pool steps -->
+    <a-box position="4.8 -0.65 0" width="0.5" height="0.3" depth="2"
+      material="color: #5ab4d4; roughness: 0.3"></a-box>
+    <a-box position="4.4 -0.45 0" width="0.5" height="0.3" depth="2"
+      material="color: #5ab4d4; roughness: 0.3"></a-box>
+    <!-- Underwater glow strips -->
+    <a-box position="0 -0.72 3.4" width="10" height="0.05" depth="0.08"
+      material="color: #00ffff; emissive: #00aaff; emissiveIntensity: 0.8"></a-box>
+    <a-box position="0 -0.72 -3.4" width="10" height="0.05" depth="0.08"
+      material="color: #00ffff; emissive: #00aaff; emissiveIntensity: 0.8"></a-box>
+  </a-entity>
+
+  <!-- Pool lounge chairs -->
+  <a-entity position="-7 0.1 6">
+    <a-box position="0 0.2 0" width="2" height="0.15" depth="0.8" material="color: #e8d8b8; roughness: 0.7"></a-box>
+    <a-box position="0 0.5 -0.35" width="2" height="0.6" depth="0.12" rotation="-30 0 0"
+      material="color: #e8d8b8; roughness: 0.7"></a-box>
+    <a-cylinder position="-0.8 0.1 0.4" radius="0.04" height="0.3" material="color: #888"></a-cylinder>
+    <a-cylinder position="0.8 0.1 0.4" radius="0.04" height="0.3" material="color: #888"></a-cylinder>
+  </a-entity>
+  <a-entity position="-7 0.1 8">
+    <a-box position="0 0.2 0" width="2" height="0.15" depth="0.8" material="color: #e8d8b8; roughness: 0.7"></a-box>
+    <a-box position="0 0.5 -0.35" width="2" height="0.6" depth="0.12" rotation="-30 0 0"
+      material="color: #e8d8b8; roughness: 0.7"></a-box>
+  </a-entity>
+
+  <!-- Pool umbrella -->
+  <a-entity position="-7 0 7">
+    <a-cylinder position="0 1.5 0" radius="0.04" height="3" material="color: #aaa"></a-cylinder>
+    <a-cone position="0 3.2 0" radius-bottom="1.5" radius-top="0" height="0.5"
+      material="color: #e05050; opacity: 0.9; transparent: true; side: double"></a-cone>
+  </a-entity>
+
+  <!-- ═══════════════ VILLA STRUCTURE ═══════════════ -->
+  <!-- GROUND FLOOR -->
+  <!-- Main floor slab -->
+  <a-box position="0 0 -14" width="24" height="0.3" depth="14" 
+    material="color: #d0c8b8; roughness: 0.6" cast-shadow="true" receive-shadow="true"></a-box>
+
+  <!-- Outer walls Ground Floor -->
+  <!-- Front wall (facing pool) with large windows -->
+  <a-box position="-9 2 -7.3" width="4" height="4" depth="0.3" mixin="wall-mat" cast-shadow="true"></a-box>
+  <a-box position="9 2 -7.3" width="4" height="4" depth="0.3" mixin="wall-mat" cast-shadow="true"></a-box>
+  <!-- Front glass sections -->
+  <a-box position="-3 2 -7.3" width="7" height="4" depth="0.1" mixin="glass-mat"></a-box>
+  <a-box position="3.5 2 -7.3" width="5" height="4" depth="0.1" mixin="glass-mat"></a-box>
+  <!-- Front top beam -->
+  <a-box position="0 4.15 -7.3" width="24" height="0.3" depth="0.3" mixin="dark-mat"></a-box>
+  <!-- Front bottom sill -->
+  <a-box position="0 0.18 -7.3" width="24" height="0.06" depth="0.5" material="color: #c8c0b0; roughness: 0.5"></a-box>
+
+  <!-- Back wall -->
+  <a-box position="0 2 -21" width="24" height="4.3" depth="0.3" mixin="wall-mat" cast-shadow="true"></a-box>
+
+  <!-- Left outer wall -->
+  <a-box position="-12 2 -14" width="0.3" height="4.3" depth="14" mixin="wall-mat" cast-shadow="true"></a-box>
+  <!-- Right outer wall -->
+  <a-box position="12 2 -14" width="0.3" height="4.3" depth="14" mixin="wall-mat" cast-shadow="true"></a-box>
+
+  <!-- Ceiling / floor of 2nd level -->
+  <a-box position="0 4.3 -14" width="24" height="0.3" depth="14" material="color: #1a1a2e; roughness: 0.7" cast-shadow="true"></a-box>
+
+  <!-- Interior Divider Walls -->
+  <!-- Living/Kitchen divide -->
+  <a-box position="-5 2 -14" width="0.25" height="4" depth="12" mixin="wall-mat"></a-box>
+  <!-- Living/Bedroom divide -->
+  <a-box position="5.5 2 -14" width="0.25" height="4" depth="12" mixin="wall-mat"></a-box>
+
+  <!-- SECOND FLOOR -->
+  <!-- Second floor slab -->
+  <a-box position="0 8.6 -14" width="24" height="0.3" depth="14"
+    material="color: #1a1a2e; roughness: 0.7" cast-shadow="true"></a-box>
+
+  <!-- 2nd floor walls -->
+  <a-box position="-9 6.5 -7.5" width="4" height="4" depth="0.3" mixin="wall-mat"></a-box>
+  <a-box position="9 6.5 -7.5" width="4" height="4" depth="0.3" mixin="wall-mat"></a-box>
+  <!-- 2nd floor glass -->
+  <a-box position="0 6.5 -7.5" width="10" height="4" depth="0.1" mixin="glass-mat"></a-box>
+  <!-- 2nd floor top beam -->
+  <a-box position="0 8.65 -7.5" width="24" height="0.3" depth="0.3" mixin="dark-mat"></a-box>
+  <!-- 2nd floor back wall -->
+  <a-box position="0 6.5 -21" width="24" height="4.3" depth="0.3" mixin="wall-mat"></a-box>
+  <!-- 2nd floor sides -->
+  <a-box position="-12 6.5 -14" width="0.3" height="4.3" depth="14" mixin="wall-mat"></a-box>
+  <a-box position="12 6.5 -14" width="0.3" height="4.3" depth="14" mixin="wall-mat"></a-box>
+
+  <!-- Flat roof -->
+  <a-box position="0 9 -14" width="25" height="0.4" depth="15" mixin="dark-mat"></a-box>
+
+  <!-- Ground floor ceiling -->
+  <a-box position="0 4.15 -14" width="23.4" height="0.1" depth="13.4"
+    material="color: #f8f4ee; roughness: 0.9"></a-box>
+
+  <!-- Columns / supports -->
+  <a-entity>
+    <a-cylinder position="-11 4.6 -7.5" radius="0.18" height="0.7" mixin="dark-mat"></a-cylinder>
+    <a-cylinder position="-5.5 4.6 -7.5" radius="0.18" height="0.7" mixin="dark-mat"></a-cylinder>
+    <a-cylinder position="0 4.6 -7.5" radius="0.18" height="0.7" mixin="dark-mat"></a-cylinder>
+    <a-cylinder position="5.5 4.6 -7.5" radius="0.18" height="0.7" mixin="dark-mat"></a-cylinder>
+    <a-cylinder position="11 4.6 -7.5" radius="0.18" height="0.7" mixin="dark-mat"></a-cylinder>
+    <!-- Vertical columns -->
+    <a-cylinder position="-11 2.3 -7.5" radius="0.18" height="4.6" mixin="dark-mat"></a-cylinder>
+    <a-cylinder position="11 2.3 -7.5" radius="0.18" height="4.6" mixin="dark-mat"></a-cylinder>
+  </a-entity>
+
+  <!-- Balcony railing 2nd floor -->
+  <a-box position="0 5.2 -7.2" width="20" height="0.08" depth="0.08" material="color: #333; metalness: 0.8; roughness: 0.2"></a-box>
+  <a-box position="0 5.8 -7.2" width="20" height="0.08" depth="0.08" material="color: #333; metalness: 0.8; roughness: 0.2"></a-box>
+  <a-box position="0 4.6 -7.2" width="20" height="0.08" depth="0.08" material="color: #333; metalness: 0.8; roughness: 0.2"></a-box>
+  <!-- Railing posts -->
+  <a-entity>
+    <a-box position="-9 5.2 -7.2" width="0.06" height="1.4" depth="0.06" material="color: #444; metalness: 0.8"></a-box>
+    <a-box position="-6 5.2 -7.2" width="0.06" height="1.4" depth="0.06" material="color: #444; metalness: 0.8"></a-box>
+    <a-box position="-3 5.2 -7.2" width="0.06" height="1.4" depth="0.06" material="color: #444; metalness: 0.8"></a-box>
+    <a-box position="0 5.2 -7.2" width="0.06" height="1.4" depth="0.06" material="color: #444; metalness: 0.8"></a-box>
+    <a-box position="3 5.2 -7.2" width="0.06" height="1.4" depth="0.06" material="color: #444; metalness: 0.8"></a-box>
+    <a-box position="6 5.2 -7.2" width="0.06" height="1.4" depth="0.06" material="color: #444; metalness: 0.8"></a-box>
+    <a-box position="9 5.2 -7.2" width="0.06" height="1.4" depth="0.06" material="color: #444; metalness: 0.8"></a-box>
+  </a-entity>
+
+  <!-- Entry steps -->
+  <a-box position="0 0.09 -6.9" width="4" height="0.18" depth="0.8" material="color: #d0c8b8; roughness: 0.6"></a-box>
+  <a-box position="0 0.24 -7.5" width="4" height="0.18" depth="0.8" material="color: #cfc7b7; roughness: 0.6"></a-box>
+
+  <!-- ═══════════════ LIVING ROOM FURNITURE ═══════════════ -->
+  <a-entity position="0 0.15 -14">
+    <!-- Main sofa -->
+    <a-box position="0 0.45 -2" width="4.5" height="0.9" depth="1" material="color: #3a2e26; roughness: 0.9"></a-box>
+    <a-box position="0 0.9 -2.45" width="4.5" height="0.9" depth="0.2" rotation="-10 0 0"
+      material="color: #3a2e26; roughness: 0.9"></a-box>
+    <!-- Sofa cushions -->
+    <a-box position="-1.5 0.92 -2" width="1.3" height="0.12" depth="0.9" material="color: #c8b89a; roughness: 0.8"></a-box>
+    <a-box position="0 0.92 -2" width="1.3" height="0.12" depth="0.9" material="color: #c8b89a; roughness: 0.8"></a-box>
+    <a-box position="1.5 0.92 -2" width="1.3" height="0.12" depth="0.9" material="color: #c8b89a; roughness: 0.8"></a-box>
+    <!-- Sofa legs -->
+    <a-box position="-2.1 0.1 -1.6" width="0.1" height="0.2" depth="0.1" material="color: #888"></a-box>
+    <a-box position="2.1 0.1 -1.6" width="0.1" height="0.2" depth="0.1" material="color: #888"></a-box>
+    <a-box position="-2.1 0.1 -2.4" width="0.1" height="0.2" depth="0.1" material="color: #888"></a-box>
+    <a-box position="2.1 0.1 -2.4" width="0.1" height="0.2" depth="0.1" material="color: #888"></a-box>
+
+    <!-- Armchair -->
+    <a-box position="-3.2 0.45 -1" width="1.2" height="0.8" depth="1" material="color: #4a3428; roughness: 0.9"></a-box>
+    <a-box position="-3.2 0.85 -1.45" width="1.2" height="0.8" depth="0.18" rotation="-10 0 0" material="color: #4a3428; roughness: 0.9"></a-box>
+    <a-box position="-3.75 0.7 -1" width="0.18" height="1.4" depth="0.9" material="color: #4a3428; roughness: 0.9"></a-box>
+    <a-box position="-2.65 0.7 -1" width="0.18" height="1.4" depth="0.9" material="color: #4a3428; roughness: 0.9"></a-box>
+
+    <!-- Coffee table -->
+    <a-box position="0 0.35 -0.8" width="2.5" height="0.08" depth="1.2" material="color: #2a1a0a; roughness: 0.5; metalness: 0.1"></a-box>
+    <a-box position="-1 0.18 -0.35" width="0.08" height="0.36" depth="0.08" material="color: #666; metalness: 0.7; roughness: 0.2"></a-box>
+    <a-box position="1 0.18 -0.35" width="0.08" height="0.36" depth="0.08" material="color: #666; metalness: 0.7; roughness: 0.2"></a-box>
+    <a-box position="-1 0.18 -1.25" width="0.08" height="0.36" depth="0.08" material="color: #666; metalness: 0.7; roughness: 0.2"></a-box>
+    <a-box position="1 0.18 -1.25" width="0.08" height="0.36" depth="0.08" material="color: #666; metalness: 0.7; roughness: 0.2"></a-box>
+    <!-- Coffee table decorations (vase, book) -->
+    <a-cylinder position="-0.8 0.5 -0.8" radius="0.1" height="0.3" material="color: #c8a080; roughness: 0.6"></a-cylinder>
+    <a-box position="0.3 0.42 -0.9" width="0.35" height="0.06" depth="0.25" material="color: #d4302a; roughness: 0.9"></a-box>
+    <a-box position="0.3 0.48 -0.9" width="0.35" height="0.06" depth="0.25" material="color: #e8e8e0; roughness: 0.9"></a-box>
+
+    <!-- TV Wall Unit -->
+    <a-box position="0 0.8 -4.6" width="5" height="1.6" depth="0.25" material="color: #1a1810; roughness: 0.5"></a-box>
+    <a-box position="0 0.8 -4.45" width="4.6" height="1.4" depth="0.04" material="color: #050505; metalness: 0.8; emissive: #112244; emissiveIntensity: 0.4"></a-box>
+    <!-- TV content glow -->
+    <a-light type="point" color="#2244aa" intensity="0.5" position="0 0.8 -4.2" distance="6"></a-light>
+    <!-- Shelf below TV -->
+    <a-box position="0 0.12 -4.5" width="5.5" height="0.24" depth="0.35" material="color: #1a1810; roughness: 0.5"></a-box>
+    <!-- Console devices -->
+    <a-box position="-1.5 0.27 -4.45" width="0.6" height="0.06" depth="0.22" material="color: #111; metalness: 0.3"></a-box>
+    <a-box position="-0.5 0.27 -4.45" width="0.18" height="0.15" depth="0.18" material="color: #222; metalness: 0.4"></a-box>
+
+    <!-- Floor lamp -->
+    <a-cylinder position="3 0 1.5" radius="0.04" height="1.8" material="color: #888; metalness: 0.7; roughness: 0.2"></a-cylinder>
+    <a-sphere position="3 1.9 1.5" radius="0.2" material="color: #fffde0; emissive: #ffe080; emissiveIntensity: 0.7; opacity: 0.9; transparent: true"></a-sphere>
+    <a-light type="point" color="#ffe080" intensity="0.8" position="3 1.9 1.5" distance="6"></a-light>
+
+    <!-- Rug -->
+    <a-plane position="0 0.01 -1.5" rotation="-90 0 0" width="4.5" height="3.5"
+      material="color: #8b3a2a; roughness: 1; opacity: 0.9; transparent: true"></a-plane>
+    <!-- Rug border -->
+    <a-plane position="0 0.015 -1.5" rotation="-90 0 0" width="4.2" height="3.2"
+      material="color: #d4a060; roughness: 1; opacity: 0.7; transparent: true; wireframe: false"></a-plane>
+
+    <!-- Decorative vase on floor -->
+    <a-cylinder position="4.2 0.5 2" radius="0.15" height="1" material="color: #a06030; roughness: 0.5"></a-cylinder>
+    <a-cylinder position="4.2 1.1 2" radius="0.2" height="0.2" material="color: #a06030; roughness: 0.5"></a-cylinder>
+    <!-- Plant in vase -->
+    <a-sphere position="4.2 1.4 2" radius="0.25" material="color: #2d6a2a; roughness: 0.95"></a-sphere>
+    <a-sphere position="4.1 1.6 2" radius="0.18" material="color: #348a30; roughness: 0.95"></a-sphere>
+
+    <!-- Wall art -->
+    <a-box position="-3.5 2.5 -4.7" width="1.5" height="1" depth="0.04" material="color: #1a1810; roughness: 0.4"></a-box>
+    <a-box position="-3.5 2.5 -4.65" width="1.3" height="0.8" depth="0.02"
+      material="color: #2a4a6a; roughness: 0.6; emissive: #0a1a2a; emissiveIntensity: 0.2"></a-box>
+    <a-box position="3.5 2.5 -4.7" width="1.2" height="0.9" depth="0.04" material="color: #1a1810; roughness: 0.4"></a-box>
+    <a-box position="3.5 2.5 -4.65" width="1.0" height="0.7" depth="0.02"
+      material="color: #8a4a2a; roughness: 0.6"></a-box>
+
+    <!-- Ceiling fan -->
+    <a-cylinder position="0 3.9 -2" radius="0.06" height="0.6" material="color: #444; metalness: 0.6"></a-cylinder>
+    <a-entity position="0 3.6 -2" spin="speed: 150">
+      <a-box position="0.8 0 0" width="1.4" height="0.04" depth="0.3" material="color: #6b4f2e; roughness: 0.8"></a-box>
+      <a-box position="-0.8 0 0" width="1.4" height="0.04" depth="0.3" material="color: #6b4f2e; roughness: 0.8"></a-box>
+      <a-box position="0 0 0.8" width="0.3" height="0.04" depth="1.4" material="color: #6b4f2e; roughness: 0.8"></a-box>
+      <a-box position="0 0 -0.8" width="0.3" height="0.04" depth="1.4" material="color: #6b4f2e; roughness: 0.8"></a-box>
+    </a-entity>
+    <a-sphere position="0 3.45 -2" radius="0.12" material="color: #fffde0; emissive: #ffe080; emissiveIntensity: 0.9; opacity: 0.85; transparent: true"></a-sphere>
+  </a-entity>
+
+  <!-- ═══════════════ KITCHEN ═══════════════ -->
+  <a-entity position="-8.4 0.15 -14">
+    <!-- Counter L-shape -->
+    <a-box position="0 0.9 -1.5" width="3.5" height="0.1" depth="0.7" material="color: #e8e0d0; roughness: 0.3; metalness: 0.1"></a-box>
+    <a-box position="0 0.45 -1.5" width="3.5" height="0.9" depth="0.65" material="color: #3a3028; roughness: 0.5"></a-box>
+    <!-- Side counter -->
+    <a-box position="-1.4 0.9 -3" width="0.7" height="0.1" depth="2.5" material="color: #e8e0d0; roughness: 0.3; metalness: 0.1"></a-box>
+    <a-box position="-1.4 0.45 -3" width="0.65" height="0.9" depth="2.5" material="color: #3a3028; roughness: 0.5"></a-box>
+    <!-- Upper cabinets -->
+    <a-box position="0 2.4 -1.7" width="3.5" height="0.8" depth="0.45" material="color: #3a3028; roughness: 0.5"></a-box>
+    <a-box position="-1.4 2.4 -3" width="0.45" height="0.8" depth="2.5" material="color: #3a3028; roughness: 0.5"></a-box>
+    <!-- Cabinet handles -->
+    <a-cylinder position="-0.8 2.4 -1.45" radius="0.02" height="0.4" rotation="0 0 90"
+      material="color: #aaa; metalness: 0.8"></a-cylinder>
+    <a-cylinder position="0.8 2.4 -1.45" radius="0.02" height="0.4" rotation="0 0 90"
+      material="color: #aaa; metalness: 0.8"></a-cylinder>
+    <!-- Sink -->
+    <a-box position="0.8 0.96 -1.5" width="1.2" height="0.06" depth="0.5"
+      material="color: #ccc; metalness: 0.5; roughness: 0.2"></a-box>
+    <a-box position="0.8 0.72 -1.5" width="1" height="0.4" depth="0.35"
+      material="color: #aaa; metalness: 0.4; roughness: 0.3"></a-box>
+    <!-- Faucet -->
+    <a-cylinder position="1.1 1.05 -1.5" radius="0.02" height="0.2" material="color: #aaa; metalness: 0.8"></a-cylinder>
+    <a-cylinder position="1.1 1.16 -1.45" radius="0.015" height="0.15" rotation="80 0 0" material="color: #aaa; metalness: 0.8"></a-cylinder>
+    <!-- Stove -->
+    <a-box position="-0.9 0.97 -1.5" width="0.8" height="0.04" depth="0.6"
+      material="color: #222; metalness: 0.5"></a-box>
+    <a-cylinder position="-0.7 1.02 -1.4" radius="0.14" height="0.04" material="color: #111; metalness: 0.4"></a-cylinder>
+    <a-cylinder position="-1.1 1.02 -1.4" radius="0.14" height="0.04" material="color: #111; metalness: 0.4"></a-cylinder>
+    <a-cylinder position="-0.7 1.02 -1.6" radius="0.14" height="0.04" material="color: #111; metalness: 0.4"></a-cylinder>
+    <a-cylinder position="-1.1 1.02 -1.6" radius="0.14" height="0.04" material="color: #111; metalness: 0.4"></a-cylinder>
+    <!-- Oven below -->
+    <a-box position="-0.9 0.45 -1.5" width="0.8" height="0.7" depth="0.6" material="color: #222; metalness: 0.4"></a-box>
+    <!-- Fridge -->
+    <a-box position="1.55 1.0 -2.2" width="0.7" height="2.0" depth="0.75" material="color: #e8e8e8; roughness: 0.4; metalness: 0.1"></a-box>
+    <a-box position="1.55 0.6 -2.2" width="0.65" height="0.85" depth="0.05" material="color: #ddd; roughness: 0.4"></a-box>
+    <a-box position="1.55 1.5 -2.2" width="0.65" height="0.9" depth="0.05" material="color: #ddd; roughness: 0.4"></a-box>
+    <!-- Fridge handles -->
+    <a-cylinder position="1.22 0.6 -2.0" radius="0.02" height="0.5" rotation="0 0 90" material="color: #999; metalness: 0.7"></a-cylinder>
+    <a-cylinder position="1.22 1.5 -2.0" radius="0.02" height="0.5" rotation="0 0 90" material="color: #999; metalness: 0.7"></a-cylinder>
+    <!-- Kitchen island -->
+    <a-box position="0 0.9 0.5" width="2" height="0.1" depth="1" material="color: #e8e0d0; roughness: 0.3; metalness: 0.1"></a-box>
+    <a-box position="0 0.45 0.5" width="1.9" height="0.9" depth="0.95" material="color: #2a2018; roughness: 0.6"></a-box>
+    <!-- Bar stools at island -->
+    <a-cylinder position="-0.6 0.75 1.3" radius="0.04" height="1.5" material="color: #555; metalness: 0.5"></a-cylinder>
+    <a-cylinder position="-0.6 1.5 1.3" radius="0.22" height="0.08" material="color: #3a2a1a; roughness: 0.8"></a-cylinder>
+    <a-cylinder position="0.6 0.75 1.3" radius="0.04" height="1.5" material="color: #555; metalness: 0.5"></a-cylinder>
+    <a-cylinder position="0.6 1.5 1.3" radius="0.22" height="0.08" material="color: #3a2a1a; roughness: 0.8"></a-cylinder>
+    <!-- Pendant light over island -->
+    <a-cylinder position="0 3.5 0.5" radius="0.02" height="1.0" material="color: #333; metalness: 0.7"></a-cylinder>
+    <a-cylinder position="0 3.0 0.5" radius="0.18" height="0.24" material="color: #222; metalness: 0.6"></a-cylinder>
+    <a-sphere position="0 2.88 0.5" radius="0.1" material="color: #fffde0; emissive: #ffe080; emissiveIntensity: 1.0; opacity: 0.9; transparent: true"></a-sphere>
+    <a-light type="point" color="#ffe080" intensity="0.6" position="0 2.88 0.5" distance="5"></a-light>
+    <!-- Fruit bowl -->
+    <a-cylinder position="0 0.97 0.5" radius="0.2" height="0.08" material="color: #c8a060; roughness: 0.5"></a-cylinder>
+    <a-sphere position="-0.08 1.07 0.5" radius="0.08" material="color: #e85028; roughness: 0.8"></a-sphere>
+    <a-sphere position="0.08 1.07 0.52" radius="0.07" material="color: #e8c020; roughness: 0.8"></a-sphere>
+    <a-sphere position="0 1.08 0.42" radius="0.07" material="color: #28a828; roughness: 0.8"></a-sphere>
+  </a-entity>
+
+  <!-- ═══════════════ MASTER BEDROOM ═══════════════ -->
+  <a-entity position="8.5 0.15 -14">
+    <!-- Bed -->
+    <a-box position="0 0.3 -2" width="3" height="0.6" depth="2.2" material="color: #f0ece4; roughness: 0.9"></a-box>
+    <!-- Mattress -->
+    <a-box position="0 0.65 -2" width="2.9" height="0.2" depth="2" material="color: #f8f4ee; roughness: 0.9"></a-box>
+    <!-- Pillows -->
+    <a-box position="-0.6 0.82 -2.8" width="0.8" height="0.14" depth="0.6" rotation="-5 0 0"
+      material="color: #fff; roughness: 0.9"></a-box>
+    <a-box position="0.6 0.82 -2.8" width="0.8" height="0.14" depth="0.6" rotation="-5 0 0"
+      material="color: #eee; roughness: 0.9"></a-box>
+    <!-- Duvet/blanket -->
+    <a-box position="0 0.78 -1.5" width="2.85" height="0.12" depth="1.2"
+      material="color: #c8b8d8; roughness: 0.95"></a-box>
+    <!-- Headboard -->
+    <a-box position="0 1.2 -3.05" width="3.2" height="1.2" depth="0.18"
+      material="color: #2a1a0a; roughness: 0.5"></a-box>
+    <!-- Bed legs -->
+    <a-box position="-1.4 0.05 -1.1" width="0.1" height="0.1" depth="0.1" material="color: #888"></a-box>
+    <a-box position="1.4 0.05 -1.1" width="0.1" height="0.1" depth="0.1" material="color: #888"></a-box>
+    <a-box position="-1.4 0.05 -2.9" width="0.1" height="0.1" depth="0.1" material="color: #888"></a-box>
+    <a-box position="1.4 0.05 -2.9" width="0.1" height="0.1" depth="0.1" material="color: #888"></a-box>
+
+    <!-- Bedside tables -->
+    <a-box position="-1.9 0.4 -2.5" width="0.7" height="0.8" depth="0.7" mixin="wood-mat"></a-box>
+    <a-box position="-1.9 0.82 -2.5" width="0.75" height="0.06" depth="0.75" mixin="wood-mat"></a-box>
+    <a-box position="1.9 0.4 -2.5" width="0.7" height="0.8" depth="0.7" mixin="wood-mat"></a-box>
+    <a-box position="1.9 0.82 -2.5" width="0.75" height="0.06" depth="0.75" mixin="wood-mat"></a-box>
+    <!-- Bedside lamps -->
+    <a-cylinder position="-1.9 1.0 -2.5" radius="0.03" height="0.4" material="color: #aaa; metalness: 0.6"></a-cylinder>
+    <a-cone position="-1.9 1.3 -2.5" radius-bottom="0.18" radius-top="0.08" height="0.22"
+      material="color: #f0e0c0; opacity: 0.85; transparent: true; emissive: #ffe080; emissiveIntensity: 0.4"></a-cone>
+    <a-light type="point" color="#ffcc88" intensity="0.5" position="-1.9 1.1 -2.5" distance="4"></a-light>
+    <a-cylinder position="1.9 1.0 -2.5" radius="0.03" height="0.4" material="color: #aaa; metalness: 0.6"></a-cylinder>
+    <a-cone position="1.9 1.3 -2.5" radius-bottom="0.18" radius-top="0.08" height="0.22"
+      material="color: #f0e0c0; opacity: 0.85; transparent: true; emissive: #ffe080; emissiveIntensity: 0.4"></a-cone>
+    <a-light type="point" color="#ffcc88" intensity="0.5" position="1.9 1.1 -2.5" distance="4"></a-light>
+
+    <!-- Wardrobe -->
+    <a-box position="2.5 1.5 -4" width="2" height="3" depth="0.7" material="color: #1e1410; roughness: 0.5"></a-box>
+    <a-box position="2.5 1.5 -3.65" width="0.96" height="2.8" depth="0.04" material="color: #2a1e14; roughness: 0.5"></a-box>
+    <a-box position="2.5 1.5 -3.65" width="0.96" height="2.8" depth="0.04" material="color: #2a1e14; roughness: 0.5"
+      position="2.5 1.5 -3.65"></a-box>
+    <!-- Wardrobe handles -->
+    <a-cylinder position="1.6 1.5 -3.6" radius="0.02" height="0.4" rotation="0 0 90" material="color: #888; metalness: 0.7"></a-cylinder>
+    <a-cylinder position="3.4 1.5 -3.6" radius="0.02" height="0.4" rotation="0 0 90" material="color: #888; metalness: 0.7"></a-cylinder>
+
+    <!-- Vanity/dresser -->
+    <a-box position="-2.5 0.5 -4" width="1.8" height="1" depth="0.5" mixin="wood-mat"></a-box>
+    <a-box position="-2.5 1.08 -4" width="1.8" height="0.08" depth="0.52" mixin="wood-mat"></a-box>
+    <!-- Mirror -->
+    <a-box position="-2.5 2.1 -4.22" width="1.4" height="1.6" depth="0.04" material="color: #111; roughness: 0.2"></a-box>
+    <a-box position="-2.5 2.1 -4.18" width="1.3" height="1.5" depth="0.02" material="color: #aaddf0; metalness: 0.8; roughness: 0.05; opacity: 0.6; transparent: true"></a-box>
+    <!-- Vanity stool -->
+    <a-cylinder position="-2.5 0.4 -3.2" radius="0.04" height="0.8" material="color: #888; metalness: 0.5"></a-cylinder>
+    <a-cylinder position="-2.5 0.82 -3.2" radius="0.3" height="0.08" material="color: #c8b090; roughness: 0.8"></a-cylinder>
+
+    <!-- Bedroom plant -->
+    <a-cylinder position="3 0.55 1.5" radius="0.22" height="0.5" material="color: #8b4513; roughness: 0.9"></a-cylinder>
+    <a-sphere position="3 1.1 1.5" radius="0.4" material="color: #2d7a3a; roughness: 0.95"></a-sphere>
+    <a-sphere position="2.75 1.3 1.4" radius="0.28" material="color: #3a8a40; roughness: 0.95"></a-sphere>
+    <a-sphere position="3.2 1.3 1.6" radius="0.25" material="color: #228a28; roughness: 0.95"></a-sphere>
+
+    <!-- Bedroom window sheer curtains -->
+    <a-plane position="-3.4 2 -4.8" rotation="0 90 0" width="3" height="4"
+      material="color: #f8f0e8; opacity: 0.55; transparent: true; side: double"></a-plane>
+    <a-plane position="3.4 2 -4.8" rotation="0 90 0" width="3" height="4"
+      material="color: #f8f0e8; opacity: 0.55; transparent: true; side: double"></a-plane>
+  </a-entity>
+
+  <!-- ═══════════════ SECOND FLOOR - STUDY/LOUNGE ═══════════════ -->
+  <a-entity position="0 4.45 -14">
+    <!-- Desk -->
+    <a-box position="-3 0.8 -3" width="2.2" height="0.08" depth="0.9" mixin="wood-mat"></a-box>
+    <a-box position="-3.9 0.4 -3.1" width="0.08" height="0.8" depth="0.08" mixin="wood-mat"></a-box>
+    <a-box position="-2.1 0.4 -3.1" width="0.08" height="0.8" depth="0.08" mixin="wood-mat"></a-box>
+    <a-box position="-3.9 0.4 -2.9" width="0.08" height="0.8" depth="0.08" mixin="wood-mat"></a-box>
+    <a-box position="-2.1 0.4 -2.9" width="0.08" height="0.8" depth="0.08" mixin="wood-mat"></a-box>
+    <!-- Monitor -->
+    <a-box position="-3 1.2 -3.35" width="1.0" height="0.65" depth="0.06" material="color: #111; metalness: 0.5"></a-box>
+    <a-box position="-3 1.2 -3.3" width="0.88" height="0.55" depth="0.02"
+      material="color: #1a3a5a; emissive: #002244; emissiveIntensity: 0.5; metalness: 0.2"></a-box>
+    <a-box position="-3 0.9 -3.38" width="0.12" height="0.2" depth="0.05" material="color: #111"></a-box>
+    <!-- Keyboard -->
+    <a-box position="-3 0.88 -3.05" width="0.7" height="0.03" depth="0.25" material="color: #222; metalness: 0.3"></a-box>
+    <!-- Chair -->
+    <a-box position="-3 0.55 -2.5" width="0.7" height="0.08" depth="0.7" material="color: #1a1a2e; roughness: 0.7"></a-box>
+    <a-box position="-3 0.9 -2.8" width="0.7" height="0.7" depth="0.1" rotation="-5 0 0" material="color: #1a1a2e; roughness: 0.7"></a-box>
+
+    <!-- Bookshelf -->
+    <a-box position="4 1.2 -4.5" width="0.3" height="2.4" depth="1.6" mixin="wood-mat"></a-box>
+    <a-box position="4 2.5 -4.5" width="0.3" height="0.08" depth="1.6" mixin="wood-mat"></a-box>
+    <a-box position="4 1.5 -4.5" width="0.3" height="0.08" depth="1.6" mixin="wood-mat"></a-box>
+    <!-- Books -->
+    <a-box position="4.17 2.0 -4.1" width="0.04" height="0.45" depth="0.25" material="color: #c83020; roughness: 0.8"></a-box>
+    <a-box position="4.17 2.0 -4.35" width="0.04" height="0.4" depth="0.2" material="color: #2060c8; roughness: 0.8"></a-box>
+    <a-box position="4.17 2.0 -4.55" width="0.04" height="0.48" depth="0.22" material="color: #208030; roughness: 0.8"></a-box>
+    <a-box position="4.17 2.0 -4.75" width="0.04" height="0.38" depth="0.2" material="color: #a08020; roughness: 0.8"></a-box>
+    <a-box position="4.17 1.2 -4.1" width="0.04" height="0.42" depth="0.24" material="color: #8020a0; roughness: 0.8"></a-box>
+    <a-box position="4.17 1.2 -4.35" width="0.04" height="0.44" depth="0.21" material="color: #c05020; roughness: 0.8"></a-box>
+
+    <!-- 2F lounge sofa -->
+    <a-box position="2 0.5 -1.5" width="3" height="0.8" depth="0.9" material="color: #4a3838; roughness: 0.9"></a-box>
+    <a-box position="2 0.9 -1.9" width="3" height="0.7" depth="0.15" rotation="-8 0 0" material="color: #4a3838; roughness: 0.9"></a-box>
+    <!-- Coffee table -->
+    <a-box position="2 0.4 -0.8" width="1.8" height="0.06" depth="0.8" mixin="wood-mat"></a-box>
+    <!-- Glass top -->
+    <a-box position="2 0.44 -0.8" width="1.7" height="0.02" depth="0.7"
+      material="color: #a8d8ea; opacity: 0.4; transparent: true; metalness: 0.6; roughness: 0.05"></a-box>
+  </a-entity>
+
+  <!-- ═══════════════ STAIRS ═══════════════ -->
+  <a-entity position="10.5 0 -14">
+    <a-box position="0 0.15 0" width="2.2" height="0.3" depth="1.0" material="color: #d0c8b8; roughness: 0.5"></a-box>
+    <a-box position="0 0.45 -1.1" width="2.2" height="0.3" depth="1.0" material="color: #c8c0b0; roughness: 0.5"></a-box>
+    <a-box position="0 0.75 -2.2" width="2.2" height="0.3" depth="1.0" material="color: #d0c8b8; roughness: 0.5"></a-box>
+    <a-box position="0 1.05 -3.3" width="2.2" height="0.3" depth="1.0" material="color: #c8c0b0; roughness: 0.5"></a-box>
+    <a-box position="0 1.35 -4.4" width="2.2" height="0.3" depth="1.0" material="color: #d0c8b8; roughness: 0.5"></a-box>
+    <a-box position="0 1.65 -5.5" width="2.2" height="0.3" depth="1.0" material="color: #c8c0b0; roughness: 0.5"></a-box>
+    <a-box position="0 1.95 -6.6" width="2.2" height="0.3" depth="1.0" material="color: #d0c8b8; roughness: 0.5"></a-box>
+    <a-box position="0 2.25 -7.7" width="2.2" height="0.3" depth="1.0" material="color: #c8c0b0; roughness: 0.5"></a-box>
+    <a-box position="0 2.55 -8.8" width="2.2" height="0.3" depth="1.0" material="color: #d0c8b8; roughness: 0.5"></a-box>
+    <a-box position="0 2.85 -9.9" width="2.2" height="0.3" depth="1.0" material="color: #c8c0b0; roughness: 0.5"></a-box>
+    <a-box position="0 3.15 -11.0" width="2.2" height="0.3" depth="1.0" material="color: #d0c8b8; roughness: 0.5"></a-box>
+    <a-box position="0 3.45 -12.1" width="2.2" height="0.3" depth="1.0" material="color: #c8c0b0; roughness: 0.5"></a-box>
+    <!-- Stair railing -->
+    <a-box position="1.2 2 -6" width="0.05" height="4" depth="0.05" rotation="0 0 15" material="color: #333; metalness: 0.7"></a-box>
+    <a-box position="-1.2 2 -6" width="0.05" height="4" depth="0.05" rotation="0 0 15" material="color: #333; metalness: 0.7"></a-box>
+  </a-entity>
+
+  <!-- ═══════════════ TREES & PLANTS ═══════════════ -->
+  <!-- Palm tree 1 - right front -->
+  <a-entity position="9 0 3" tree-sway="speed: 0.4; amp: 2">
+    <a-cylinder position="0 3.5 0" radius="0.16" height="7" material="color: #8b6b3d; roughness: 0.9"></a-cylinder>
+    <!-- Palm fronds -->
+    <a-cone position="0.8 7.2 0.3" radius-bottom="0" radius-top="1.8" height="2" rotation="0 0 -55"
+      material="color: #2d8a2a; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="-0.8 7.2 0.3" radius-bottom="0" radius-top="1.8" height="2" rotation="0 0 55"
+      material="color: #3a9a30; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="0.3 7.2 0.9" radius-bottom="0" radius-top="1.8" height="2" rotation="-55 0 0"
+      material="color: #2d8a2a; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="0.3 7.2 -0.9" radius-bottom="0" radius-top="1.8" height="2" rotation="55 0 0"
+      material="color: #3a9a30; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="0.7 7.2 -0.7" radius-bottom="0" radius-top="1.5" height="2" rotation="40 0 -40"
+      material="color: #2a7a28; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="-0.7 7.2 0.7" radius-bottom="0" radius-top="1.5" height="2" rotation="-40 0 40"
+      material="color: #3a9a30; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="-0.7 7.2 -0.7" radius-bottom="0" radius-top="1.5" height="2" rotation="40 0 40"
+      material="color: #2a7a28; roughness: 0.95; side: double"></a-cone>
+  </a-entity>
+
+  <!-- Palm tree 2 - right center -->
+  <a-entity position="11 0 8" tree-sway="speed: 0.35; amp: 1.8">
+    <a-cylinder position="0 4 0" radius="0.15" height="8" material="color: #9b7b4d; roughness: 0.9"></a-cylinder>
+    <a-cone position="0.9 8.5 0.3" radius-bottom="0" radius-top="1.6" height="2.2" rotation="0 0 -50"
+      material="color: #2d8a2a; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="-0.9 8.5 0.3" radius-bottom="0" radius-top="1.6" height="2.2" rotation="0 0 50"
+      material="color: #3a9a30; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="0.3 8.5 1.0" radius-bottom="0" radius-top="1.6" height="2.2" rotation="-50 0 0"
+      material="color: #2d8a2a; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="0.3 8.5 -1.0" radius-bottom="0" radius-top="1.6" height="2.2" rotation="50 0 0"
+      material="color: #3a9a30; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="0.8 8.5 -0.8" radius-bottom="0" radius-top="1.4" height="2" rotation="42 0 -42"
+      material="color: #2a7a28; roughness: 0.95; side: double"></a-cone>
+    <a-cone position="-0.8 8.5 0.8" radius-bottom="0" radius-top="1.4" height="2" rotation="-42 0 42"
+      material="color: #3a9a30; roughness: 0.95; side: double"></a-cone>
+  </a-entity>
+
+  <!-- Leafy tree 1 - left far -->
+  <a-entity position="-15 0 -5" tree-sway="speed: 0.3; amp: 2.5">
+    <a-cylinder position="0 3 0" radius="0.2" height="6" material="color: #7a5c3e; roughness: 0.9"></a-cylinder>
+    <a-sphere position="0 6.5 0" radius="2.4" material="color: #2a6a2a; roughness: 0.95"></a-sphere>
+    <a-sphere position="1 7 0.8" radius="1.6" material="color: #3a7a30; roughness: 0.95"></a-sphere>
+    <a-sphere position="-1 7 -0.5" radius="1.5" material="color: #228022; roughness: 0.95"></a-sphere>
+  </a-entity>
+
+  <!-- Leafy tree 2 - right far -->
+  <a-entity position="18 0 -12" tree-sway="speed: 0.45; amp: 1.6">
+    <a-cylinder position="0 2.5 0" radius="0.22" height="5" material="color: #6b4f2e; roughness: 0.9"></a-cylinder>
+    <a-sphere position="0 5.8 0" radius="2.0" material="color: #1a6a1a; roughness: 0.95"></a-sphere>
+    <a-sphere position="0.8 6.5 0.5" radius="1.4" material="color: #2a7a20; roughness: 0.95"></a-sphere>
+    <a-sphere position="-0.5 6.2 -0.5" radius="1.3" material="color: #188018; roughness: 0.95"></a-sphere>
+  </a-entity>
+
+  <!-- Garden shrubs & flower beds -->
+  <a-entity>
+    <!-- Row of boxwood shrubs -->
+    <a-sphere position="-4 0.4 1.5" radius="0.5" material="color: #1a5a1a; roughness: 0.95"></a-sphere>
+    <a-sphere position="-3 0.4 1.5" radius="0.45" material="color: #228022; roughness: 0.95"></a-sphere>
+    <a-sphere position="-2 0.4 1.5" radius="0.5" material="color: #1a5a1a; roughness: 0.95"></a-sphere>
+    <a-sphere position="-1 0.4 1.5" radius="0.48" material="color: #228022; roughness: 0.95"></a-sphere>
+    <!-- Flower bed red -->
+    <a-sphere position="-4 0.25 3.5" radius="0.35" material="color: #c82020; roughness: 0.95"></a-sphere>
+    <a-sphere position="-3.2 0.22 3.8" radius="0.3" material="color: #e83030; roughness: 0.95"></a-sphere>
+    <a-sphere position="-3.7 0.22 4.2" radius="0.32" material="color: #d82828; roughness: 0.95"></a-sphere>
+    <!-- Flower bed yellow -->
+    <a-sphere position="-1.5 0.22 3.5" radius="0.3" material="color: #e8c020; roughness: 0.95"></a-sphere>
+    <a-sphere position="-1.0 0.24 3.8" radius="0.28" material="color: #f0d030; roughness: 0.95"></a-sphere>
+    <a-sphere position="-1.8 0.22 4.1" radius="0.3" material="color: #e8b020; roughness: 0.95"></a-sphere>
+    <!-- Tropical plants right side -->
+    <a-cylinder position="5 0.55 3" radius="0.2" height="0.5" material="color: #6b4020; roughness: 0.9"></a-cylinder>
+    <a-sphere position="5 1.1 3" radius="0.5" material="color: #1a7a3a; roughness: 0.95"></a-sphere>
+    <a-sphere position="5.3 1.3 3" radius="0.35" material="color: #2a8a3a; roughness: 0.95"></a-sphere>
+    <a-cylinder position="7 0.55 3" radius="0.18" height="0.5" material="color: #6b4020; roughness: 0.9"></a-cylinder>
+    <a-sphere position="7 1.1 3" radius="0.45" material="color: #1a7a3a; roughness: 0.95"></a-sphere>
+  </a-entity>
+
+  <!-- Garden light posts -->
+  <a-entity>
+    <a-cylinder position="-3.5 0.7 2.5" radius="0.04" height="1.4" material="color: #555; metalness: 0.5"></a-cylinder>
+    <a-sphere position="-3.5 1.4 2.5" radius="0.1" material="color: #fffde0; emissive: #ffe080; emissiveIntensity: 1.0; opacity: 0.9; transparent: true"></a-sphere>
+    <a-light type="point" color="#ffd060" intensity="0.6" position="-3.5 1.4 2.5" distance="5"></a-light>
+    <a-cylinder position="3.5 0.7 2.5" radius="0.04" height="1.4" material="color: #555; metalness: 0.5"></a-cylinder>
+    <a-sphere position="3.5 1.4 2.5" radius="0.1" material="color: #fffde0; emissive: #ffe080; emissiveIntensity: 1.0; opacity: 0.9; transparent: true"></a-sphere>
+    <a-light type="point" color="#ffd060" intensity="0.6" position="3.5 1.4 2.5" distance="5"></a-light>
+    <a-cylinder position="7 0.7 2.5" radius="0.04" height="1.4" material="color: #555; metalness: 0.5"></a-cylinder>
+    <a-sphere position="7 1.4 2.5" radius="0.1" material="color: #fffde0; emissive: #ffe080; emissiveIntensity: 1.0; opacity: 0.9; transparent: true"></a-sphere>
+    <a-light type="point" color="#ffd060" intensity="0.6" position="7 1.4 2.5" distance="5"></a-light>
+  </a-entity>
+
+  <!-- ═══════════════ CAR (Luxury SUV) ═══════════════ -->
+  <a-entity position="18 0 6">
+    <!-- Car body -->
+    <a-box position="0 0.7 0" width="2.4" height="0.8" depth="4.8" material="color: #1a1a2e; roughness: 0.2; metalness: 0.6"></a-box>
+    <!-- Cabin top -->
+    <a-box position="0 1.35 0.3" width="2.1" height="0.65" depth="2.6" material="color: #141424; roughness: 0.2; metalness: 0.5"></a-box>
+    <!-- Windshield -->
+    <a-box position="0 1.35 1.5" width="2.0" height="0.55" depth="0.1" rotation="-20 0 0"
+      material="color: #80c0e0; opacity: 0.4; transparent: true; metalness: 0.5"></a-box>
+    <!-- Rear windshield -->
+    <a-box position="0 1.35 -1.5" width="2.0" height="0.55" depth="0.1" rotation="20 0 0"
+      material="color: #80c0e0; opacity: 0.4; transparent: true; metalness: 0.5"></a-box>
+    <!-- Side windows -->
+    <a-box position="1.22 1.35 0.5" width="0.05" height="0.5" depth="1.8"
+      material="color: #80c0e0; opacity: 0.35; transparent: true; metalness: 0.4"></a-box>
+    <a-box position="-1.22 1.35 0.5" width="0.05" height="0.5" depth="1.8"
+      material="color: #80c0e0; opacity: 0.35; transparent: true; metalness: 0.4"></a-box>
+    <!-- Hood and trunk slant -->
+    <a-box position="0 0.5 2.7" width="2.4" height="0.4" depth="0.6" rotation="15 0 0"
+      material="color: #1a1a2e; roughness: 0.2; metalness: 0.6"></a-box>
+    <a-box position="0 0.5 -2.7" width="2.4" height="0.4" depth="0.6" rotation="-10 0 0"
+      material="color: #1a1a2e; roughness: 0.2; metalness: 0.6"></a-box>
+    <!-- Wheels -->
+    <a-cylinder position="1.3 0.3 1.6" radius="0.42" height="0.22" rotation="0 0 90"
+      material="color: #111; roughness: 0.9; metalness: 0.0"></a-cylinder>
+    <a-cylinder position="-1.3 0.3 1.6" radius="0.42" height="0.22" rotation="0 0 90"
+      material="color: #111; roughness: 0.9; metalness: 0.0"></a-cylinder>
+    <a-cylinder position="1.3 0.3 -1.6" radius="0.42" height="0.22" rotation="0 0 90"
+      material="color: #111; roughness: 0.9; metalness: 0.0"></a-cylinder>
+    <a-cylinder position="-1.3 0.3 -1.6" radius="0.42" height="0.22" rotation="0 0 90"
+      material="color: #111; roughness: 0.9; metalness: 0.0"></a-cylinder>
+    <!-- Wheel rims -->
+    <a-cylinder position="1.42 0.3 1.6" radius="0.28" height="0.12" rotation="0 0 90"
+      material="color: #aaa; metalness: 0.8; roughness: 0.2"></a-cylinder>
+    <a-cylinder position="-1.42 0.3 1.6" radius="0.28" height="0.12" rotation="0 0 90"
+      material="color: #aaa; metalness: 0.8; roughness: 0.2"></a-cylinder>
+    <a-cylinder position="1.42 0.3 -1.6" radius="0.28" height="0.12" rotation="0 0 90"
+      material="color: #aaa; metalness: 0.8; roughness: 0.2"></a-cylinder>
+    <a-cylinder position="-1.42 0.3 -1.6" radius="0.28" height="0.12" rotation="0 0 90"
+      material="color: #aaa; metalness: 0.8; roughness: 0.2"></a-cylinder>
+    <!-- Headlights -->
+    <a-box position="0.8 0.7 2.5" width="0.4" height="0.18" depth="0.05"
+      material="color: #fff; emissive: #fff; emissiveIntensity: 0.8"></a-box>
+    <a-box position="-0.8 0.7 2.5" width="0.4" height="0.18" depth="0.05"
+      material="color: #fff; emissive: #fff; emissiveIntensity: 0.8"></a-box>
+    <!-- Taillights -->
+    <a-box position="0.8 0.7 -2.5" width="0.4" height="0.16" depth="0.05"
+      material="color: #f00; emissive: #c00; emissiveIntensity: 0.6"></a-box>
+    <a-box position="-0.8 0.7 -2.5" width="0.4" height="0.16" depth="0.05"
+      material="color: #f00; emissive: #c00; emissiveIntensity: 0.6"></a-box>
+    <!-- Side mirror -->
+    <a-box position="1.35 1.05 1.8" width="0.1" height="0.12" depth="0.22"
+      material="color: #222; roughness: 0.3; metalness: 0.4"></a-box>
+    <a-box position="-1.35 1.05 1.8" width="0.1" height="0.12" depth="0.22"
+      material="color: #222; roughness: 0.3; metalness: 0.4"></a-box>
+  </a-entity>
+
+  <!-- ═══════════════ CAT (Pet) ═══════════════ -->
+  <a-entity position="-4 0.15 3" class="pet">
+    <!-- Cat body -->
+    <a-sphere position="0 0.2 0" radius="0.22" scale="1.4 0.9 1.0" material="color: #c89060; roughness: 0.9"></a-sphere>
+    <!-- Cat head -->
+    <a-sphere position="0 0.42 0.2" radius="0.16" material="color: #c89060; roughness: 0.9"></a-sphere>
+    <!-- Ears -->
+    <a-cone position="-0.09 0.56 0.22" radius-bottom="0.05" radius-top="0" height="0.1" rotation="0 0 -15"
+      material="color: #c89060; roughness: 0.9"></a-cone>
+    <a-cone position="0.09 0.56 0.22" radius-bottom="0.05" radius-top="0" height="0.1" rotation="0 0 15"
+      material="color: #c89060; roughness: 0.9"></a-cone>
+    <!-- Cat eyes -->
+    <a-sphere position="-0.06 0.45 0.35" radius="0.025" material="color: #1a1a00; emissive: #553300; emissiveIntensity: 0.5"></a-sphere>
+    <a-sphere position="0.06 0.45 0.35" radius="0.025" material="color: #1a1a00; emissive: #553300; emissiveIntensity: 0.5"></a-sphere>
+    <!-- Tail (animated) -->
+    <a-entity position="0 0.2 -0.3"
+      animation="property: rotation; to: 0 90 45; dur: 1500; dir: alternate; loop: true; easing: easeInOutSine">
+      <a-cylinder position="0 0.1 -0.2" radius="0.03" height="0.5" rotation="30 0 0"
+        material="color: #c89060; roughness: 0.9"></a-cylinder>
+    </a-entity>
+    <!-- Cat walk animation -->
+    <a-entity animation="property: position; from: -4 0.15 3; to: -2 0.15 4; dur: 4000; dir: alternate; loop: true; easing: easeInOutQuad">
+    </a-entity>
+  </a-entity>
+
+  <!-- ═══════════════ FIREFLIES / AMBIENT PARTICLES ═══════════════ -->
+  <a-entity>
+    <a-sphere float-particle="radius: 4; speed: 0.7; yAmp: 0.5" position="-5 2 3"
+      radius="0.04" material="color: #aaffaa; emissive: #88ff88; emissiveIntensity: 1.0; opacity: 0.8; transparent: true"></a-sphere>
+    <a-sphere float-particle="radius: 3; speed: 0.9; yAmp: 0.6" position="6 2.5 4"
+      radius="0.04" material="color: #ffffaa; emissive: #ffff88; emissiveIntensity: 1.0; opacity: 0.8; transparent: true"></a-sphere>
+    <a-sphere float-particle="radius: 5; speed: 0.5; yAmp: 0.4" position="-8 1.5 5"
+      radius="0.04" material="color: #aaffcc; emissive: #88ffaa; emissiveIntensity: 1.0; opacity: 0.8; transparent: true"></a-sphere>
+    <a-sphere float-particle="radius: 3; speed: 1.1; yAmp: 0.7" position="3 2 7"
+      radius="0.04" material="color: #aaffaa; emissive: #88ff88; emissiveIntensity: 1.0; opacity: 0.8; transparent: true"></a-sphere>
+    <a-sphere float-particle="radius: 4; speed: 0.6; yAmp: 0.5" position="-3 2.5 2"
+      radius="0.04" material="color: #ffffaa; emissive: #ffff88; emissiveIntensity: 1.0; opacity: 0.8; transparent: true"></a-sphere>
+    <a-sphere float-particle="radius: 3.5; speed: 0.8; yAmp: 0.55" position="10 2 0"
+      radius="0.04" material="color: #aaffcc; emissive: #88ffaa; emissiveIntensity: 1.0; opacity: 0.8; transparent: true"></a-sphere>
+  </a-entity>
+
+  <!-- ═══════════════ STARS ═══════════════ -->
+  <a-entity>
+    <a-sphere position="20 28 -30" radius="0.15" material="color: #fff; emissive: #fff; emissiveIntensity: 1"></a-sphere>
+    <a-sphere position="-15 32 -20" radius="0.12" material="color: #fff; emissive: #fff; emissiveIntensity: 1"></a-sphere>
+    <a-sphere position="5 25 -35" radius="0.18" material="color: #fff; emissive: #fff; emissiveIntensity: 1"></a-sphere>
+    <a-sphere position="-30 30 -25" radius="0.14" material="color: #fff; emissive: #fff; emissiveIntensity: 1"></a-sphere>
+    <a-sphere position="35 22 -28" radius="0.13" material="color: #fff; emissive: #fff; emissiveIntensity: 1"></a-sphere>
+    <a-sphere position="10 35 -15" radius="0.1" material="color: #eef; emissive: #eef; emissiveIntensity: 1"></a-sphere>
+    <a-sphere position="-10 28 -40" radius="0.16" material="color: #fff; emissive: #fff; emissiveIntensity: 1"></a-sphere>
+    <a-sphere position="25 38 -10" radius="0.12" material="color: #ffe; emissive: #ffe; emissiveIntensity: 1"></a-sphere>
+    <a-sphere position="-25 20 -18" radius="0.1" material="color: #eef; emissive: #eef; emissiveIntensity: 1"></a-sphere>
+    <a-sphere position="0 40 -22" radius="0.14" material="color: #fff; emissive: #fff; emissiveIntensity: 1"></a-sphere>
+  </a-entity>
+
+  <!-- Moon -->
+  <a-sphere position="-18 22 -35" radius="1.8"
+    material="color: #fefce8; emissive: #fdf5c0; emissiveIntensity: 0.6; roughness: 0.8"></a-sphere>
+  <a-light type="directional" color="#c8d8ff" intensity="0.3" position="-18 22 -35"></a-light>
+
+  <!-- ═══════════════ CAMERA / PLAYER ═══════════════ -->
+  <a-entity id="player" position="0 1.7 10" room-detector>
+    <a-camera look-controls wasd-controls="acceleration: 30" near="0.05">
+      <a-cursor
+        color="#ffffff"
+        opacity="0.8"
+        animation__click="property: scale; startEvents: click; from: 0.1 0.1 0.1; to: 1 1 1; dur: 150"
+        animation__fusing="property: scale; startEvents: fusing; from: 1 1 1; to: 0.1 0.1 0.1; dur: 1500">
+      </a-cursor>
+    </a-camera>
+  </a-entity>
+
+</a-scene>
+
+<script>
+// Room label auto-hide on movement then show
+let hideTimer;
+const label = document.getElementById('room-label');
+document.addEventListener('keydown', () => {
+  label.style.opacity = '1';
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(() => { label.style.opacity = '0.6'; }, 4000);
+});
+</script>
+</body>
+</html
